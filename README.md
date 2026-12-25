@@ -94,10 +94,12 @@ pip install -r requirements.txt
 1. 将 `templates/AGENTS.example.md` 复制到你的工作区根目录并重命名为 `AGENTS.md`，将里面的 `<path-to-repo>` 替换为本仓库的实际路径。
 2. 在 DSH 会话中即可通过以下命令派单：
    ```powershell
-   python "<path-to-repo>\ask_agy.py" --cwd "<project-dir>" --session "<task-name>" -p "<简洁任务单>"
+   python "<path-to-repo>\ask_agy.py" --cwd "<project-dir>" -p "<简洁任务单>"
    ```
 
-常用参数：`--model`（默认 `neon`，支持 `fast` / `helium` / `helium-high` / `neon-high` / `sonnet` / `opus` / `orchestrator`）、`--fallback-model`（默认 `sonnet`）、`--mode`（默认 `accept-edits`，只读分析用 `plan`）、`--new`（开启新会话）、`-f <task.md>`（从文件读取长指令）。
+常用参数：`--model`（默认 **`helium-high`** 快速主力，支持 `fast` / `hydrogen-high` / `helium` / `neon` / `neon-high` / `sonnet` / `opus` / `orchestrator`）、`--fallback-model`（默认 `sonnet`）、`--mode`（默认 `accept-edits`，只读分析用 `plan`）、`--new`（强制开新会话）、`--isolated`（不复用同项目其他活跃会话，单独开辟支线）、`-f <task.md>`（从文件读取长指令）。
+
+> **防冷启动提示**：`ask_agy.py` 默认按 `--cwd` 绑定项目唯一主会话；即使调用方误传了新的 `--session` 名字，4 小时内未满 6 轮也会自动续接活跃会话以复用 Prompt Cache。
 
 ---
 

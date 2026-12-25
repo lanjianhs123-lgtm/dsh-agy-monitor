@@ -204,6 +204,37 @@ def find_prev_session_entry(
     return None
 
 
+def find_recent_project_session(
+    sessions: dict[str, dict],
+    max_age_hours: float = 4.0,
+    max_turns: int = 6,
+) -> tuple[str, dict] | None:
+    """查找同项目最近活跃且未超轮数的会话，防止误换 --session 别名导致冷启动。"""
+    now = datetime.now()
+    best: tuple[datetime, str, dict] | None = None
+    for name, entry in sessions.items():
+        if not isinstance(entry, dict) or not entry.get("conversation_id"):
+            continue
+        turn_count = int(entry.get("turn_count") or entry.get("last_num_turns") or 0)
+        if turn_count >= max_turns:
+            continue
+        upd_str = str(entry.get("updated_at") or "").strip()
+        if not upd_str:
+            continue
+        try:
+            upd_dt = datetime.fromisoformat(upd_str)
+        except ValueError:
+            continue
+        age_hours = (now - upd_dt).total_seconds() / 3600.0
+        if age_hours < 0 or age_hours > max_age_hours:
+            continue
+        if best is None or upd_dt > best[0]:
+            best = (upd_dt, name, entry)
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
 def classify_error(
     returncode: int,
     parsed: dict | None,
@@ -538,8 +569,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--model",
-        default="neon",
-        help="模型 ID 或别名（fast/helium/helium-high/neon/neon-high/sonnet/opus/orchestrator，默认 neon）",
+        default="helium-high",
+        help="模型 ID 或别名（fast/helium/helium-high/neon/neon-high/sonnet/opus/orchestrator，默认 helium-high）",
     )
     parser.add_argument(
         "--fallback-model",
@@ -582,6 +613,11 @@ def main() -> int:
         "--new",
         action="store_true",
         help="忽略已保存的会话 ID，强制开启新会话",
+    )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="隔离支线会话：不自动复用同项目下的其他活跃会话",
     )
     parser.add_argument(
         "--add-dir",
@@ -635,12 +671,24 @@ def main() -> int:
     sessions = load_sessions(sessions_file)
 
     resume_id: str | None = None
+    reused_from_session = ""
     if args.resume:
         resume_id = args.resume.strip()
-    elif not args.new and args.session in sessions:
-        saved = sessions[args.session]
+    elif not args.new:
+        saved = sessions.get(args.session)
         if isinstance(saved, dict) and saved.get("conversation_id"):
             resume_id = str(saved["conversation_id"])
+        elif not args.isolated:
+            recent = find_recent_project_session(sessions)
+            if recent is not None:
+                old_name, old_entry = recent
+                resume_id = str(old_entry["conversation_id"])
+                reused_from_session = old_name
+                print(
+                    f"[ask_agy reuse] 自动续接同项目活跃会话 '{old_name}' (conv={resume_id[:8]}) 以复用缓存；"
+                    "如需强开新会话请加 --new，隔离支线请加 --isolated",
+                    file=sys.stderr,
+                )
 
     env = os.environ.copy()
     env.setdefault("PYTHONUTF8", "1")
@@ -713,6 +761,7 @@ def main() -> int:
             "model": model_id,
             "mode": effective_mode,
             "resume_id": resume_id or "",
+            "reused_from_session": reused_from_session,
             "prompt": prompt,
         },
     )
@@ -814,6 +863,7 @@ def main() -> int:
         "requested_mode": args.mode,
         "session": args.session,
         "resumed_from": resume_id,
+        "reused_from_session": reused_from_session,
         "exit_code": returncode,
         "error_kind": error_kind,
         "error": error_message,
@@ -835,6 +885,7 @@ def main() -> int:
         "session": args.session,
         "model": model_id,
         "fallback_from": fallback_from,
+        "reused_from_session": reused_from_session,
         "mode": effective_mode,
         "resumed": bool(resume_id),
         "conversation_id": conv_id,
@@ -861,7 +912,7 @@ def main() -> int:
             if prev_entry and prev_entry.get("conversation_id") == conv_id
             else 0
         )
-        sessions[args.session] = {
+        new_entry = {
             "conversation_id": conv_id,
             "model": model_id,
             "updated_at": timestamp,
@@ -870,6 +921,9 @@ def main() -> int:
             "last_num_turns": cur_turns,
             "turn_count": max(cur_turns, prev_count + 1),
         }
+        sessions[args.session] = new_entry
+        if reused_from_session and reused_from_session in sessions:
+            sessions[reused_from_session] = dict(new_entry)
         save_sessions(sessions_file, sessions)
 
     if args.raw_json:
