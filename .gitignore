@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Runtime & local state
+.agy-bridge/
+sessions.json
+pricing.json
+live_state.json
+traces/
+*.jsonl
+*.log
+*.tmp
+*.bak
+*.lnk
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
