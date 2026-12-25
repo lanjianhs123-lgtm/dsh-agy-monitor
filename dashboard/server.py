@@ -30,7 +30,7 @@ INDEX_HTML = BASE_DIR / "index.html"
 FAVICON_SVG = BASE_DIR / "favicon.svg"
 APP_ICON = BASE_DIR / "app_icon.ico"
 FONTS_DIR = BASE_DIR / "fonts"
-APP_VERSION = "3.0"
+APP_VERSION = "3.1"
 
 FONT_MIME = {
     ".woff2": "font/woff2",
@@ -1874,6 +1874,7 @@ def build_agy_conversation_trace(conv_or_dispatch_id: str) -> dict:
         "model": last_t.get("model") or "",
         "active": any(x.get("active") for x in matched),
         "live_label": last_t.get("latest_action") or "",
+        "conversation_id": str(last_t.get("conversation_id") or ""),
         "turns": matched,
     }
 
@@ -2274,7 +2275,110 @@ class DashboardHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
+        if parsed.path == "/api/takeover":
+            length = int(self.headers.get("Content-Length") or "0")
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                res = launch_agy_takeover(
+                    mode=str(data.get("mode") or "hub"),
+                    conversation_id=str(data.get("conversation_id") or ""),
+                    cwd=str(data.get("cwd") or ""),
+                    theme=str(data.get("theme") or "dark"),
+                    open_browser=bool(data.get("open_browser", True)),
+                )
+                status_code = 200 if res.get("ok") else 400
+                self._send_json(res, status=status_code)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
         self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+
+
+def _is_hub_alive(port: int = 4400) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=0.8) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def launch_agy_takeover(
+    mode: str = "hub",
+    conversation_id: str = "",
+    cwd: str = "",
+    theme: str = "dark",
+    open_browser: bool = True,
+) -> dict:
+    """一键接管 DSH 通过 agy -p 创建的会话（官方 Web Hub 或交互终端 --resume）。"""
+    import sys as _sys
+
+    mode_clean = (mode or "hub").strip().lower()
+    if mode_clean not in ("hub", "cli"):
+        return {"ok": False, "error": f"不支持的接管模式: {mode_clean}"}
+
+    conv_id = (conversation_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{0,128}", conv_id):
+        return {"ok": False, "error": "非法的 conversation_id"}
+
+    theme_clean = "light" if (theme or "").strip().lower() == "light" else "dark"
+    valid_cwd = cwd if (cwd and Path(cwd).is_dir()) else str(Path.home())
+    agy_exe = _resolve_agy_exe()
+
+    if mode_clean == "hub":
+        hub_port = 4400
+        if not _is_hub_alive(hub_port):
+            flags = (0x08000000 | 0x00000008) if _sys.platform == "win32" else 0
+            subprocess.Popen(
+                [agy_exe, "--hub", "--hub-port", str(hub_port)],
+                cwd=valid_cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+            deadline = time.monotonic() + 6.0
+            while time.monotonic() < deadline:
+                if _is_hub_alive(hub_port):
+                    break
+                time.sleep(0.2)
+        if not _is_hub_alive(hub_port):
+            return {"ok": False, "error": f"未能启动 Antigravity Web Hub (端口 {hub_port})"}
+        url = f"http://127.0.0.1:{hub_port}/?hostTheme={theme_clean}"
+        if open_browser:
+            webbrowser.open(url)
+        return {
+            "ok": True,
+            "mode": "hub",
+            "url": url,
+            "conversation_id": conv_id,
+            "message": "已打开 Antigravity 官方图形接管控制台",
+        }
+
+    # mode == "cli"
+    if not conv_id:
+        return {"ok": False, "error": "终端直达需要有效的 conversation_id"}
+    if _sys.platform == "win32":
+        create_new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+        subprocess.Popen(
+            [agy_exe, "--resume", conv_id],
+            cwd=valid_cwd,
+            creationflags=create_new_console,
+        )
+        return {
+            "ok": True,
+            "mode": "cli",
+            "conversation_id": conv_id,
+            "message": f"已在交互终端直达会话 {conv_id[:8]}",
+        }
+    return {
+        "ok": True,
+        "mode": "cli",
+        "conversation_id": conv_id,
+        "command": f"agy --resume {conv_id}",
+        "message": f"请运行：agy --resume {conv_id}",
+    }
 
 
 def create_dashboard_server(

@@ -740,6 +740,27 @@
     .price-row { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 8px; align-items: center; font-size: 12px; }
     .modal-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
 
+    /* Lightweight Toast */
+    .toast {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--text);
+      box-shadow: var(--shadow-modal);
+      z-index: 80;
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.is-err { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
     }
@@ -798,6 +819,12 @@
       </div>
 
       <div class="rail-foot">
+        <button type="button" class="nav-btn" id="openHubRailBtn" title="无黑框打开官方 Antigravity 图形接管控制台 (端口 4400)">
+          <span class="nav-left">
+            <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+            <span>AGY 接管控制台</span>
+          </span>
+        </button>
         <button type="button" class="nav-btn" id="themeBtn">
           <span class="nav-left">
             <svg class="ico-sm" id="themeIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/></svg>
@@ -857,6 +884,8 @@
           <div class="trace-head-sub mono" id="traceSubtitle">实时旁观 DSH 思考、工具调用以及穿透至 Antigravity 的完整执行轨迹</div>
         </div>
         <div class="trace-controls">
+          <button type="button" class="btn btn-sm btn-primary" id="takeoverHubBtn" style="display:none;" title="无黑框拉起官方 Antigravity 图形控制台接管会话">接管会话</button>
+          <button type="button" class="btn btn-sm" id="takeoverCliBtn" style="display:none;" title="在交互终端运行 agy --resume 精准直达此会话">终端直达</button>
           <label class="toggle"><input type="checkbox" id="followLatestToggle" checked /><span>跟随最新</span></label>
           <label class="toggle"><input type="checkbox" id="expandThinkToggle" /><span>展开思考</span></label>
           <button type="button" class="btn btn-sm" id="traceOpenDirBtn" style="display:none;">打开目录</button>
@@ -976,6 +1005,8 @@
     </div>
   </div>
 
+  <div class="toast" id="toastBox" role="status" aria-live="polite"></div>
+
   <script>
     const ICONS = {
       think: '<svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
@@ -999,6 +1030,7 @@
       traceLimit: 80,
       lastTraceSignature: '',
       traceCwd: '',
+      traceConvId: '',
       openDetails: new Set(),
       expandedPrompts: new Set(),
       expandAllThink: false,
@@ -1041,6 +1073,36 @@
       document.getElementById('themeIco').innerHTML = isDark ? ICONS.sun : ICONS.moon;
       if (window.pywebview?.api?.set_titlebar_theme) {
         try { window.pywebview.api.set_titlebar_theme(isDark); } catch (_) {}
+      }
+    }
+
+    let toastTimer = null;
+    function showToast(msg, isErr = false) {
+      const box = document.getElementById('toastBox');
+      box.textContent = msg;
+      box.className = `toast show ${isErr ? 'is-err' : ''}`;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { box.className = 'toast'; }, 4000);
+    }
+
+    async function triggerTakeover(mode, convId = '', cwd = '') {
+      const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      if (mode === 'hub' && convId && navigator.clipboard) {
+        try { await navigator.clipboard.writeText(convId); } catch (_) {}
+      }
+      showToast(mode === 'hub' ? '正在启动官方 Antigravity 接管控制台...' : '正在打开交互终端直达会话...');
+      try {
+        const res = await fetch('/api/takeover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, conversation_id: convId, cwd, theme, open_browser: true }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const extra = (mode === 'hub' && convId) ? `（已复制会话 ID ${convId.slice(0, 8)}）` : '';
+        showToast((data.message || '已启动') + extra);
+      } catch (err) {
+        showToast(`接管失败：${err.message}`, true);
       }
     }
 
@@ -1215,6 +1277,27 @@
       state.traceCwd = data.cwd || '';
       document.getElementById('traceOpenDirBtn').style.display = (state.isDesktop && state.traceCwd) ? 'inline-flex' : 'none';
 
+      // Extract takeover conversation_id for topbar buttons
+      let convId = '';
+      if (data.kind === 'agy') {
+        convId = data.conversation_id || ((data.turns || []).slice(-1)[0]?.conversation_id || '');
+      } else {
+        for (let i = (data.items || []).length - 1; i >= 0 && !convId; i--) {
+          const it = data.items[i];
+          if (it.kind !== 'dsh_turn') continue;
+          const tools = it.tools || [];
+          for (let j = tools.length - 1; j >= 0; j--) {
+            if (tools[j].agy_dispatch && tools[j].agy_dispatch.conversation_id) {
+              convId = tools[j].agy_dispatch.conversation_id;
+              break;
+            }
+          }
+        }
+      }
+      state.traceConvId = convId;
+      document.getElementById('takeoverHubBtn').style.display = convId ? 'inline-flex' : 'none';
+      document.getElementById('takeoverCliBtn').style.display = convId ? 'inline-flex' : 'none';
+
       const dot = document.getElementById('traceLiveDot');
       dot.className = `dot ${data.active ? (data.kind === 'agy' ? 'dot-agy pulse' : 'dot-dsh pulse') : 'dot-green'}`;
       const pill = document.getElementById('traceStatePill');
@@ -1299,11 +1382,15 @@
             if (tc.is_agy_dispatch && tc.agy_dispatch) {
               const ad = tc.agy_dispatch;
               const adCls = ad.active ? 'pill-agy' : (ad.error ? 'pill-red' : 'pill-green');
+              const adCid = ad.conversation_id || '';
+              const adBtns = adCid ? `
+                <button type="button" class="btn btn-sm btn-primary" data-takeover="hub" data-cid="${esc(adCid)}" data-cwd="${esc(ad.cwd || data.cwd || '')}">接管</button>
+                <button type="button" class="btn btn-sm" data-takeover="cli" data-cid="${esc(adCid)}" data-cwd="${esc(ad.cwd || data.cwd || '')}">终端直达</button>` : '';
               return `
                 <div class="embed-agy">
                   <div class="embed-agy-head">
                     <span class="embed-agy-title">${ICONS.term}<span>协作派单 → Antigravity（${esc(ad.session || tc.agy_session)} · ${esc(ad.model || '')}）</span></span>
-                    <span class="msg-meta"><span class="pill ${adCls}">${esc(ad.active ? '执行中' : (ad.error_label || '已完成'))}</span><span>${ad.elapsed_seconds}s</span></span>
+                    <span class="msg-meta"><span class="pill ${adCls}">${esc(ad.active ? '执行中' : (ad.error_label || '已完成'))}</span><span>${ad.elapsed_seconds}s</span>${adBtns}</span>
                   </div>
                   ${renderAgyTurnBody(ad, `emb-${tc.call_id}`)}
                 </div>`;
@@ -1360,6 +1447,12 @@
           else state.expandedPrompts.add(k);
           state.lastTraceSignature = '';
           renderTraceData(data, false);
+        };
+      });
+      stream.querySelectorAll('[data-takeover]').forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          triggerTakeover(btn.dataset.takeover, btn.dataset.cid || '', btn.dataset.cwd || '');
         };
       });
 
@@ -1542,6 +1635,9 @@
     document.getElementById('followLatestToggle').onchange = (e) => { state.followLatest = e.target.checked; };
     document.getElementById('expandThinkToggle').onchange = (e) => { state.expandAllThink = e.target.checked; state.lastTraceSignature = ''; loadSelectedTrace(false); };
     document.getElementById('traceOpenDirBtn').onclick = () => { if (state.traceCwd && window.pywebview?.api?.open_path) window.pywebview.api.open_path(state.traceCwd); };
+    document.getElementById('takeoverHubBtn').onclick = () => triggerTakeover('hub', state.traceConvId, state.traceCwd);
+    document.getElementById('takeoverCliBtn').onclick = () => triggerTakeover('cli', state.traceConvId, state.traceCwd);
+    document.getElementById('openHubRailBtn').onclick = () => triggerTakeover('hub', state.traceConvId, state.traceCwd);
     document.getElementById('enterMiniBtn').onclick = () => setMiniMode(true);
     document.getElementById('exitMiniBtn').onclick = () => setMiniMode(false);
     document.getElementById('themeBtn').onclick = () => applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
